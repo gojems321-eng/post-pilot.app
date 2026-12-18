@@ -1,0 +1,9 @@
+node_modules/
+.next/
+*.db
+.env*
+!.env.example
+
+# Never commit local test artifacts or OS noise
+.DS_Store
+*.log

@@ -1,0 +1,107 @@
+// PostPilot — Prisma schema (PostgreSQL, for Vercel + Neon).
+//
+// Column types kept identical to the original SQLite build, so the same
+// application code runs unchanged:
+//   * statuses are String columns with documented allowed values
+//     (PostStatus / AccountStatus values in the comments below)
+//   * mediaIds / carouselMediaIds stay JSON-array strings
+//   * apiResponse is a JSON string (never contains token material)
+//
+// Tables are created automatically on deploy: the build script runs
+// `prisma db push` against DATABASE_URL before `next build`.
+
+generator client {
+  provider = "prisma-client-js"
+  // "native" resolves the engine for whatever machine runs the build
+  // (locally, and on Vercel's build image).
+  binaryTargets = ["native"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// PostStatus values: DRAFT | SCHEDULED | PUBLISHING | PUBLISHED | FAILED |
+//                    BLOCKED | PAUSED
+// AccountStatus values: CONNECTED | DISCONNECTED
+
+model User {
+  id                String             @id @default(cuid())
+  email             String             @unique
+  name              String?
+  passwordHash      String // bcrypt hash — set by /api/auth/register
+  createdAt         DateTime           @default(now())
+  posts             Post[]
+  instagramAccounts InstagramAccount[] // a user can connect several IG accounts
+}
+
+model InstagramAccount {
+  id                   String   @id @default(cuid())
+  userId               String
+  user                 User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  igUserId             String // Instagram (app-scoped) user id from token exchange / GET /me
+  username             String?
+  profilePic           String?
+  accessTokenEncrypted String // AES-256-GCM, never returned to any client or log
+  tokenIssuedAt        DateTime? // when the current token was issued (refresh needs ≥24h age)
+  tokenExpiresAt       DateTime
+  isProfessional       Boolean  @default(false)
+  status               String   @default("CONNECTED") // AccountStatus
+  connectedAt          DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+  posts                Post[]
+
+  @@unique([userId, igUserId]) // one row per IG account per site user
+  @@index([userId])
+}
+
+model MediaAsset {
+  id        String   @id @default(cuid())
+  userId    String
+  publicUrl String // must be public https — Instagram fetches it server-side
+  mimeType  String
+  width     Int?
+  height    Int?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model Post {
+  id                 String            @id @default(cuid())
+  userId             String
+  user               User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  instagramAccountId String? // target account chosen in the composer
+  instagramAccount   InstagramAccount? @relation(fields: [instagramAccountId], references: [id], onDelete: SetNull)
+  caption            String
+  status             String            @default("DRAFT") // PostStatus
+  scheduledAt        DateTime?
+  publishedAt        DateTime?
+  publishStartedAt   DateTime? // set when claimed by the worker; stale-job recovery
+  pausedAt           DateTime? // set when a disconnect paused this post; cleared on resume
+  igContainerId      String? // last parent media container (idempotent retries)
+  permalink          String? // live Instagram URL after a successful publish
+  mediaIds           String            @default("[]") // JSON array of MediaAsset ids (first = cover)
+  carouselMediaIds   String            @default("[]") // kept for Stage 1 compatibility
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  logs               PublishLog[]
+
+  @@index([userId, status])
+  @@index([status, scheduledAt])
+  @@index([instagramAccountId])
+}
+
+model PublishLog {
+  id          String   @id @default(cuid())
+  postId      String
+  post        Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  attempt     Int
+  status      String // INFO | PENDING | RETRYING | SUCCESS | FAILED | BLOCKED
+  apiResponse String? // sanitized JSON string — never contains token material
+  error       String?
+  createdAt   DateTime @default(now())
+
+  @@index([postId, createdAt])
+}

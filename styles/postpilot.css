@@ -1,0 +1,250 @@
+/*
+ * PostPilot design system (this round: connection-only product surface).
+ *
+ * Palette contract (do not deviate):
+ *   page background   #F8FAFC      cards/surfaces  #FFFFFF
+ *   text              #0F172A      secondary text  #475569
+ *   primary buttons   #4F46E5 (white text)          hover #4338CA
+ *   status ONLY:      green (connected), amber (expires soon),
+ *                     red (disconnected/error) — always paired with a text label
+ *
+ * One font (Inter), 8px spacing scale, rounded corners, subtle shadows,
+ * exactly one primary button per view (`.btn-primary`).
+ * Load Inter via next/font/google in app/layout.tsx (see README §4).
+ */
+
+:root {
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --text: #0f172a;
+  --text-2: #475569;
+  --primary: #4f46e5;
+  --primary-hover: #4338ca;
+  --primary-soft: #eef2ff;
+  --border: #e2e8f0;
+  --green: #15803d;
+  --green-bg: #f0fdf4;
+  --green-border: #bbf7d0;
+  --amber: #b45309;
+  --amber-bg: #fffbeb;
+  --amber-border: #fde68a;
+  --red: #b91c1c;
+  --red-bg: #fef2f2;
+  --red-border: #fecaca;
+  --radius: 12px;
+  --radius-sm: 8px;
+  --shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 4px 12px rgba(15, 23, 42, 0.06);
+  --shadow-lg: 0 10px 30px rgba(15, 23, 42, 0.14);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3 { line-height: 1.25; margin: 0; }
+h1 { font-size: clamp(1.5rem, 4vw, 1.875rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.125rem; font-weight: 600; }
+h3 { font-size: 1rem; font-weight: 600; }
+p { margin: 0; }
+a { color: var(--primary); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+.muted { color: var(--text-2); }
+
+/* ── Layout ─────────────────────────────────────────────────────────────── */
+.page {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: clamp(16px, 4vw, 48px) 16px;
+}
+.shell { width: 100%; max-width: 680px; display: flex; flex-direction: column; gap: 16px; }
+.shell-wide { max-width: 860px; }
+
+.page-header { margin-bottom: 4px; }
+.page-header .subtitle { color: var(--text-2); font-size: 0.9375rem; }
+/* Title block shrinks so the primary button stays on the same row. */
+.page-header.spread > div { flex: 1 1 0; min-width: 0; }
+.page-header.spread > .btn { flex-shrink: 0; }
+
+/* Brand mark — abstract geometric wordmark, NOT Instagram's logo or colours. */
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: -0.02em; }
+.brand-mark {
+  width: 28px; height: 28px; border-radius: 8px;
+  background: var(--primary); color: #fff;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 0.8125rem; font-weight: 800;
+}
+
+/* ── Cards ──────────────────────────────────────────────────────────────── */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: clamp(16px, 3vw, 24px);
+}
+.card + .card { margin-top: 0; } /* spacing handled by flex gap */
+.spread {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap;
+}
+
+/* ── Buttons ────────────────────────────────────────────────────────────── */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  border-radius: var(--radius-sm); border: 1px solid transparent;
+  padding: 10px 16px; font-size: 0.9375rem; font-weight: 600;
+  font-family: inherit; cursor: pointer; text-decoration: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  white-space: nowrap;
+}
+.btn:hover { text-decoration: none; }
+.btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* The ONE primary button per view. */
+.btn-primary { background: var(--primary); color: #fff; }
+.btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+
+/* Neutral secondary (reconnect, etc.). */
+.btn-secondary { background: var(--surface); color: var(--text); border-color: var(--border); }
+.btn-secondary:hover:not(:disabled) { background: var(--bg); }
+
+/* Destructive action — neutral outline; red is reserved for status. */
+.btn-ghost-danger { background: var(--surface); color: var(--red); border-color: var(--border); }
+.btn-ghost-danger:hover:not(:disabled) { background: var(--red-bg); border-color: var(--red-border); }
+
+.btn-sm { padding: 7px 12px; font-size: 0.875rem; }
+.btn-block { width: 100%; }
+
+/* ── Visible keyboard focus (required) ──────────────────────────────────── */
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.btn:focus-visible, .input:focus-visible { outline-offset: 2px; }
+
+/* ── Status badges: colour = status, ALWAYS with a text label ───────────── */
+.badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  border-radius: 999px; border: 1px solid;
+  padding: 2px 10px; font-size: 0.8125rem; font-weight: 600;
+  white-space: nowrap;
+}
+.badge .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.badge-ok { color: var(--green); background: var(--green-bg); border-color: var(--green-border); }
+.badge-warn { color: var(--amber); background: var(--amber-bg); border-color: var(--amber-border); }
+.badge-err { color: var(--red); background: var(--red-bg); border-color: var(--red-border); }
+
+/* ── Banners (result / error states) ────────────────────────────────────── */
+.banner {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  border: 1px solid; border-radius: var(--radius-sm);
+  padding: 12px 14px; font-size: 0.9375rem;
+}
+.banner-ok { color: var(--green); background: var(--green-bg); border-color: var(--green-border); }
+.banner-warn { color: var(--amber); background: var(--amber-bg); border-color: var(--amber-border); }
+.banner-err { color: var(--red); background: var(--red-bg); border-color: var(--red-border); }
+.banner .banner-text b { color: inherit; }
+.banner button {
+  background: none; border: 0; cursor: pointer; font: inherit; font-weight: 700;
+  color: inherit; padding: 0 2px; line-height: 1.4;
+}
+
+/* ── Forms (login / signup) ─────────────────────────────────────────────── */
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field label { font-size: 0.875rem; font-weight: 600; color: var(--text); }
+.input {
+  width: 100%; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface); color: var(--text);
+  padding: 10px 12px; font: inherit; font-size: 0.9375rem;
+}
+.input::placeholder { color: #94a3b8; }
+.input:hover { border-color: #cbd5e1; }
+.form { display: flex; flex-direction: column; gap: 16px; }
+.form-error { margin: 0; }
+
+/* ── Account cards (Connected Accounts) ─────────────────────────────────── */
+.account-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap;
+}
+.account-id { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.account-id .names { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.account-id .handle { font-weight: 600; overflow-wrap: anywhere; }
+.account-id .meta { color: var(--text-2); font-size: 0.8125rem; }
+.avatar {
+  width: 40px; height: 40px; border-radius: 50%;
+  background: var(--primary-soft); color: var(--primary);
+  display: inline-flex; align-items: center; justify-content: center;
+  font-weight: 700; flex-shrink: 0;
+}
+.avatar-img { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
+.actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.account-note { margin-top: 12px; }
+
+/* ── Loading skeletons ──────────────────────────────────────────────────── */
+.skeleton-card { display: flex; align-items: center; gap: 12px; }
+.skeleton {
+  background: linear-gradient(90deg, #eef2f7 25%, #e2e8f0 50%, #eef2f7 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease infinite;
+  border-radius: 6px;
+}
+.skeleton-avatar { width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0; }
+.skeleton-line { height: 12px; }
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .skeleton { animation: none; }
+}
+
+/* ── Empty state ────────────────────────────────────────────────────────── */
+.empty {
+  text-align: center; display: flex; flex-direction: column; gap: 8px;
+  align-items: center; padding: clamp(24px, 6vw, 40px);
+}
+.empty .empty-icon {
+  width: 44px; height: 44px; border-radius: 50%;
+  background: var(--primary-soft); color: var(--primary);
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 1.125rem; font-weight: 700;
+}
+
+/* ── Modal (non-professional onboarding) ────────────────────────────────── */
+.overlay {
+  position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45);
+  display: flex; align-items: center; justify-content: center;
+  padding: 16px; z-index: 50;
+}
+.modal {
+  background: var(--surface); border-radius: var(--radius);
+  box-shadow: var(--shadow-lg); width: 100%; max-width: 460px;
+  padding: clamp(20px, 4vw, 28px);
+  display: flex; flex-direction: column; gap: 12px;
+  max-height: 90dvh; overflow: auto;
+}
+.modal ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; color: var(--text); }
+
+/* ── Auth pages ─────────────────────────────────────────────────────────── */
+.auth-card { width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 20px; }
+.auth-brand { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+.auth-footer { text-align: center; color: var(--text-2); font-size: 0.875rem; }
+
+/* ── Mobile ─────────────────────────────────────────────────────────────── */
+@media (max-width: 640px) {
+  .account-row { flex-direction: column; align-items: stretch; }
+  .actions { justify-content: flex-start; }
+  .actions .btn { flex: 1 1 auto; }
+  .spread { align-items: stretch; flex-direction: column; }
+  .spread > .btn { width: 100%; }
+}
