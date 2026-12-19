@@ -36,7 +36,11 @@ export async function GET() {
     ok: true,
     accounts: accounts.map((a) => ({
       ...a,
-      needsReconnect: a.status === "DISCONNECTED" || a.tokenExpiresAt <= reconnectHorizon,
+      // tokenExpiresAt is null for never-expiring Unified Login tokens —
+      // only a finite expiry within 7 days needs a reconnect warning.
+      needsReconnect:
+        a.status === "DISCONNECTED" ||
+        (a.tokenExpiresAt !== null && a.tokenExpiresAt <= reconnectHorizon),
     })),
   });
 }

@@ -65,7 +65,7 @@ export async function disconnectAccount(
         status: "DISCONNECTED",
         accessTokenEncrypted: "",
         tokenIssuedAt: null,
-        tokenExpiresAt: new Date(0),
+        tokenExpiresAt: null,
       },
     }),
   ];

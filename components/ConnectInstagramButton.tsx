@@ -1,8 +1,9 @@
 "use client";
 
 /**
- * "Connect Instagram" button — starts the real OAuth flow by navigating to
- * GET /api/ig/connect, which 302s into instagram.com/oauth/authorize.
+ * "Connect Instagram" button — starts the Unified Login flow by navigating
+ * to GET /api/ig/connect, which 302s into facebook.com/dialog/oauth
+ * (Facebook Login for Business, config_id-based).
  */
 export function ConnectInstagramButton({ className }: { className?: string }) {
   return (

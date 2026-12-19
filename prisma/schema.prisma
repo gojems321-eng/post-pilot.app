@@ -37,19 +37,21 @@ model User {
 }
 
 model InstagramAccount {
-  id                   String   @id @default(cuid())
+  id                   String    @id @default(cuid())
   userId               String
-  user                 User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  igUserId             String // Instagram (app-scoped) user id from token exchange / GET /me
+  user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  igUserId             String // Instagram professional account ID from /me/assigned_instagram_accounts
   username             String?
   profilePic           String?
   accessTokenEncrypted String // AES-256-GCM, never returned to any client or log
-  tokenIssuedAt        DateTime? // when the current token was issued (refresh needs ≥24h age)
-  tokenExpiresAt       DateTime
-  isProfessional       Boolean  @default(false)
-  status               String   @default("CONNECTED") // AccountStatus
-  connectedAt          DateTime @default(now())
-  updatedAt            DateTime @updatedAt
+  businessId           String // client business ID from GET /me?fields=client_business_id (token mgmt API needs it)
+  configId             String    @default("") // IG_CONFIG_ID the token was created under
+  tokenIssuedAt        DateTime? // when the current token was stored
+  tokenExpiresAt       DateTime? // null = non-expiring (Unified Login configs default to never-expire tokens)
+  isProfessional       Boolean   @default(false)
+  status               String    @default("CONNECTED") // AccountStatus
+  connectedAt          DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
   posts                Post[]
 
   @@unique([userId, igUserId]) // one row per IG account per site user

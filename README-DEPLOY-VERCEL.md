@@ -114,7 +114,8 @@ privately".
 | `NEXTAUTH_SECRET` | generated in Step 5 |
 | `TOKEN_ENCRYPTION_KEY` | generated in Step 5 |
 | `CRON_SECRET` | generated in Step 5 |
-| `IG_APP_ID` / `IG_APP_SECRET` | from your Meta app (Step 8) — leave empty until then |
+| `META_APP_ID` / `META_APP_SECRET` | from your Meta app, Settings → Basic (Step 8) — leave empty until then |
+| `IG_CONFIG_ID` | from the Unified Login configuration (Step 8) |
 | `RESEND_API_KEY` / `EMAIL_FROM` | optional reconnect-alert emails |
 | `SIGNUPS_ENABLED` | set to `false` AFTER your own account exists — closes public sign-up (existing users unaffected) |
 

@@ -2,10 +2,10 @@
 
 Stage 1's mocked demo (`PostPilot.html`) has been **deleted** — this repo is
 now a real Next.js app: real sign-up/login (NextAuth credentials + bcrypt,
-PostgreSQL via Neon, rate-limited), and real "Instagram API with Instagram
-Login" OAuth with state verification, code exchange, 60-day long-lived
-tokens and AES-256-GCM encrypted storage. Scope: `instagram_business_basic`
-only. Publishing, scheduling and calendar features are hidden (parked in
+PostgreSQL via Neon, rate-limited), and the "Instagram API with Unified
+Login" OAuth flow (Facebook Login for Business, config_id) with state
+verification, graph.facebook.com code exchange, Business Integration System
+User tokens (never-expiring by default) and AES-256-GCM encrypted storage. Publishing, scheduling and calendar features are hidden (parked in
 `download/postpilot-stage2/deferred-publishing/`) until the publishing round
 is re-enabled.
 
@@ -26,9 +26,9 @@ npm start                   # serves the app on http://localhost:3000
 
 Open http://localhost:3000 — you'll be sent to the sign-in page. Click
 "Create one", make your account, and you land on Settings → Connected
-accounts. For local testing you can leave `IG_APP_ID` / `IG_APP_SECRET`
-empty; the Connect button will then show a clear "not configured" error
-instead of redirecting.
+accounts. For local testing you can leave `META_APP_ID` / `META_APP_SECRET` /
+`IG_CONFIG_ID` empty; the Connect button will then show a clear "not
+configured" error instead of redirecting.
 
 ### Environment variables (`.env`)
 
@@ -38,7 +38,8 @@ instead of redirecting.
 | `NEXTAUTH_SECRET` | Random 32+ chars | Terminal: `openssl rand -base64 32` |
 | `NEXTAUTH_URL` | Your site address | `http://localhost:3000` locally, `https://yourdomain.com` in production |
 | `TOKEN_ENCRYPTION_KEY` | Random 32+ chars | `openssl rand -base64 32` — **losing this = all users must reconnect** |
-| `IG_APP_ID` / `IG_APP_SECRET` | Instagram app credentials | Meta dashboard (step 2 below) |
+| `META_APP_ID` / `META_APP_SECRET` | Meta app credentials (Settings → Basic) | Meta dashboard (step 2 below) |
+| `IG_CONFIG_ID` | Unified Login configuration ID | App Dashboard → Use cases → Customize → API setup with Unified login → configuration |
 | `IG_REDIRECT_URI` | Must **exactly** match the Meta app's redirect URI | `https://yourdomain.com/api/ig/callback` |
 | `NEXT_PUBLIC_SITE_URL` | Your public origin | `https://yourdomain.com` |
 | `CRON_SECRET` | Random string protecting `/api/cron/*` | `openssl rand -hex 16` |
@@ -141,7 +142,7 @@ of `npm run build`).
 - `app/api/auth/register` + NextAuth credentials provider — real accounts,
   bcrypt-hashed passwords, no demo users
 - `app/api/ig/*` — connect (state cookie + `instagram_business_basic`
-  only), callback (state check → token exchange → 60-day token → encrypted
+  only), callback (state check → code exchange → Business Integration System User token → encrypted
   at rest), accounts list, per-account disconnect
 - `app/api/cron/refresh-tokens` — extends tokens older than 24h, marks
   expiring accounts, emails alerts

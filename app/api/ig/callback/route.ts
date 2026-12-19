@@ -6,20 +6,21 @@ import { encryptToken } from "@/lib/crypto";
 import { oauthCallbackSchema, oauthErrorSchema, zodMessage } from "@/lib/validation";
 import {
   InstagramError,
-  exchangeCodeForShortLivedToken,
-  exchangeForLongLivedToken,
-  getAccountInfo,
-  isNotProfessionalError,
-  isProfessionalAccount,
+  exchangeCodeForToken,
+  getClientBusinessId,
+  getAssignedInstagramAccounts,
 } from "@/lib/instagram";
 import { verifyState } from "@/lib/oauth";
 
 /**
  * GET /api/ig/callback
- * OAuth redirect target. Exchanges code → short-lived token → long-lived
- * token, fetches the account profile, stores the AES-256-GCM-encrypted token
- * and redirects back to /settings with a result flag. Raw tokens never touch
- * logs, responses, or the query string.
+ * OAuth redirect target for the Unified Login flow. Exchanges the code for a
+ * Business Integration System User access token (SUAT) on
+ * graph.facebook.com, resolves the client business ID and the Instagram
+ * professional accounts shared during login, stores the AES-256-GCM-
+ * encrypted token with businessId/configId and redirects back to /settings
+ * with a result flag. Raw tokens never touch logs, responses, or the query
+ * string.
  */
 
 const SETTINGS_BASE = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
@@ -62,76 +63,78 @@ export async function GET(req: Request) {
     return settingsRedirect("ig_error=state_mismatch");
   }
 
-  // 4. Exchange the code for a short-lived token.
+  // 4. Exchange the code for the Business Integration System User token.
   const redirectUri =
     process.env.IG_REDIRECT_URI ??
     `${process.env.NEXT_PUBLIC_SITE_URL ?? process.env.NEXTAUTH_URL ?? ""}/api/ig/callback`;
-  let shortLived;
+  let suat: string;
   try {
-    shortLived = await exchangeCodeForShortLivedToken(code, redirectUri);
+    const result = await exchangeCodeForToken(code, redirectUri);
+    suat = result.accessToken;
   } catch (e) {
     if (e instanceof InstagramError) {
       console.error("[ig:oauth] code exchange failed:", e.message);
-      // Meta validates the redirect_uri again during the exchange; a mismatch
+      // Meta validates the redirect_uri during the exchange; a mismatch
       // between the server config and the Meta dashboard surfaces here.
       const msg = e.message.toLowerCase();
       if (msg.includes("redirect") || msg.includes("callback uri") || msg.includes("redirect_uri")) {
         return settingsRedirect("ig_error=redirect_uri");
       }
-      // Non-professional accounts cannot use Instagram Login — the UI shows
-      // an onboarding modal explaining how to switch the account type.
-      if (isNotProfessionalError(e)) return settingsRedirect("ig_error=not_professional");
     } else {
       console.error("[ig:oauth] code exchange crashed:", e instanceof Error ? e.message : e);
     }
     return settingsRedirect("ig_error=exchange_failed");
   }
 
-  // 5. Upgrade to a ~60-day long-lived token.
-  let longLived;
+  // 5. Resolve the client business ID (stored with the token; the token
+  // management API requires it).
+  let clientBusinessId: string;
   try {
-    longLived = await exchangeForLongLivedToken(shortLived.accessToken);
+    clientBusinessId = (await getClientBusinessId(suat)).clientBusinessId;
   } catch (e) {
-    console.error("[ig:oauth] long-lived exchange failed:", e instanceof Error ? e.message : e);
-    return settingsRedirect("ig_error=exchange_failed");
-  }
-
-  // 6. Fetch the profile. If this fails the account is likely not professional.
-  let profile;
-  try {
-    profile = await getAccountInfo(longLived.accessToken);
-  } catch (e) {
-    console.error("[ig:oauth] GET /me failed:", e instanceof Error ? e.message : e);
-    if (isNotProfessionalError(e)) return settingsRedirect("ig_error=not_professional");
+    console.error("[ig:oauth] client_business_id lookup failed:", e instanceof Error ? e.message : e);
     return settingsRedirect("ig_error=profile_failed");
   }
 
-  // 6b. Authoritative gate: the profile must report a professional account
-  // type (BUSINESS / CREATOR / …). Personal accounts get an onboarding
-  // message instead of a broken connected-account row.
-  if (!isProfessionalAccount(profile.accountType)) {
-    console.warn("[ig:oauth] non-professional account:", profile.accountType ?? "unknown");
-    return settingsRedirect("ig_error=not_professional");
+  // 6. List the Instagram professional accounts shared during login. With
+  // Unified Login only professional accounts can be shared, so an empty
+  // list means the login flow was completed without sharing an account.
+  let accounts;
+  try {
+    accounts = await getAssignedInstagramAccounts(suat);
+  } catch (e) {
+    console.error("[ig:oauth] assigned_instagram_accounts failed:", e instanceof Error ? e.message : e);
+    return settingsRedirect("ig_error=profile_failed");
+  }
+  if (accounts.length === 0) {
+    console.warn("[ig:oauth] no Instagram accounts shared in the Unified Login flow");
+    return settingsRedirect("ig_error=no_accounts");
   }
 
   // 7. Persist — one row per IG account per user (multi-account). Re-adding
-  // the same IG account simply refreshes its token row.
-  const tokenExpiresAt = new Date(Date.now() + longLived.expiresIn * 1000);
-  const accountData = {
-    username: profile.username,
-    accessTokenEncrypted: encryptToken(longLived.accessToken),
-    tokenExpiresAt,
+  // the same IG account simply refreshes its token row. SUAT expiry is
+  // decided by the configuration (default: never expires), so tokenExpiresAt
+  // stays null unless Meta reports a fixed expiry.
+  const configId = process.env.IG_CONFIG_ID ?? "";
+  const baseData = {
+    accessTokenEncrypted: encryptToken(suat),
+    tokenExpiresAt: null,
+    businessId: clientBusinessId,
+    configId,
     isProfessional: true,
     status: "CONNECTED" as const,
     connectedAt: new Date(),
   };
-  await prisma.instagramAccount.upsert({
-    where: {
-      userId_igUserId: { userId: user.id, igUserId: profile.igUserId },
-    },
-    update: accountData,
-    create: { userId: user.id, igUserId: profile.igUserId, ...accountData },
-  });
+  for (const account of accounts) {
+    const data = { ...baseData, username: account.username };
+    await prisma.instagramAccount.upsert({
+      where: {
+        userId_igUserId: { userId: user.id, igUserId: account.igUserId },
+      },
+      update: data,
+      create: { userId: user.id, igUserId: account.igUserId, ...data },
+    });
+  }
 
   return settingsRedirect("ig_connected=1");
 }

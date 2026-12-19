@@ -1,7 +1,20 @@
 /**
- * Instagram API with Instagram Login client (NOT Basic Display API, NOT
- * Facebook Login). Docs: developers.facebook.com/documentation/instagram-platform/
- * instagram-api-with-instagram-login
+ * Instagram API with Unified Login client (Meta's recommended setup, built
+ * on Facebook Login for Business). Docs:
+ * developers.facebook.com/documentation/instagram-platform/
+ * instagram-api-with-unified-login (+ /get-started, /authentication)
+ *
+ * Flow:
+ *   1. /api/ig/connect 302s to facebook.com/dialog/oauth with client_id
+ *      (META_APP_ID), config_id (IG_CONFIG_ID), redirect_uri, state.
+ *   2. Callback exchanges the code at graph.facebook.com/oauth/access_token
+ *      with the META app ID + secret → a Business Integration System User
+ *      access token (SUAT). Expiry is decided by the configuration (default:
+ *      never expires; 60-day expiry is opt-in in the dashboard).
+ *   3. GET /me?fields=client_business_id → the client business ID (required
+ *      later by the token management API).
+ *   4. GET /me/assigned_instagram_accounts?fields=id,username → the Instagram
+ *      professional accounts the client shared during login.
  *
  * All network calls go through igRequest() which normalizes Meta's several
  * error shapes into a single InstagramError with a safe message. Raw error
@@ -12,10 +25,11 @@
 // Base URLs. IG_TEST_BASE_* overrides exist ONLY for the automated test
 // harness (requests are pointed at a local mock Meta server); never set
 // them in production.
-const GRAPH_BASE = process.env.IG_TEST_BASE_GRAPH ?? "https://graph.instagram.com";
-const IG_API_BASE = process.env.IG_TEST_BASE_OAUTH ?? "https://api.instagram.com";
-const API_VERSION = "v23.0";
+const GRAPH_BASE = process.env.IG_TEST_BASE_GRAPH ?? "https://graph.facebook.com";
+const API_VERSION = "v27.0";
 const FETCH_TIMEOUT_MS = 30_000;
+
+import { createHmac } from "node:crypto";
 
 export const POLL_INTERVAL_MS = Number(process.env.IG_TEST_POLL_INTERVAL_MS ?? 2_000);
 export const POLL_MAX_ATTEMPTS = Number(process.env.IG_TEST_POLL_MAX_ATTEMPTS ?? 60); // ~2 min per container
@@ -34,17 +48,31 @@ export class InstagramError extends Error {
 export interface IgCredentials {
   igAppId: string;
   igAppSecret: string;
+  igConfigId: string;
 }
 
 function credentials(): IgCredentials {
-  const igAppId = process.env.IG_APP_ID;
-  const igAppSecret = process.env.IG_APP_SECRET;
-  if (!igAppId || !igAppSecret) {
+  const igAppId = process.env.META_APP_ID;
+  const igAppSecret = process.env.META_APP_SECRET;
+  const igConfigId = process.env.IG_CONFIG_ID;
+  if (!igAppId || !igAppSecret || !igConfigId) {
     throw new InstagramError(
-      "Instagram app is not configured: set IG_APP_ID and IG_APP_SECRET in the environment"
+      "Instagram is not configured: set META_APP_ID, META_APP_SECRET and IG_CONFIG_ID in the environment"
     );
   }
-  return { igAppId, igAppSecret };
+  return { igAppId, igAppSecret, igConfigId };
+}
+
+/** App access token (app_id|app_secret) — used only by the token management API. */
+function appAccessToken(): string {
+  const { igAppId, igAppSecret } = credentials();
+  return `${igAppId}|${igAppSecret}`;
+}
+
+/** appsecret_proof: HMAC-SHA256 of the access token, keyed with the app secret. */
+function appsecretProof(accessToken: string): string {
+  const { igAppSecret } = credentials();
+  return createHmac("sha256", igAppSecret).update(accessToken).digest("hex");
 }
 
 interface IgErrorBody {
@@ -94,122 +122,106 @@ function form(fields: Record<string, string>): URLSearchParams {
   return p;
 }
 
-/* ---------------- OAuth token exchange ---------------- */
+/* ---------------- OAuth: code → Business Integration System User token ---------------- */
 
-export interface ShortLivedTokenResult {
+export interface UnifiedTokenResult {
   accessToken: string;
-  igUserId: string;
-  permissions: string[];
-}
-
-export async function exchangeCodeForShortLivedToken(
-  code: string,
-  redirectUri: string
-): Promise<ShortLivedTokenResult> {
-  const { igAppId, igAppSecret } = credentials();
-  const data = await igRequest<{
-    access_token: string;
-    user_id: string | number;
-    permissions?: string[];
-  }>(`${IG_API_BASE}/oauth/access_token`, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: form({
-      client_id: igAppId,
-      client_secret: igAppSecret,
-      grant_type: "authorization_code",
-      redirect_uri: redirectUri,
-      code,
-    }).toString(),
-  });
-  if (!data.access_token) {
-    throw new InstagramError("Token exchange returned no access_token", undefined, data);
-  }
-  return {
-    accessToken: data.access_token,
-    igUserId: String(data.user_id),
-    permissions: data.permissions ?? [],
-  };
-}
-
-export interface LongLivedTokenResult {
-  accessToken: string;
-  /** Seconds until expiry — long-lived tokens last ~60 days. */
-  expiresIn: number;
-}
-
-export async function exchangeForLongLivedToken(
-  shortLivedToken: string
-): Promise<LongLivedTokenResult> {
-  const { igAppSecret } = credentials();
-  const data = await igRequest<{ access_token: string; expires_in: number | string }>(
-    `${GRAPH_BASE}/access_token?${form({
-      grant_type: "ig_exchange_token",
-      client_secret: igAppSecret,
-      access_token: shortLivedToken,
-    }).toString()}`
-  );
-  if (!data.access_token) {
-    throw new InstagramError("Long-lived token exchange returned no access_token", undefined, data);
-  }
-  return { accessToken: data.access_token, expiresIn: Number(data.expires_in ?? 60 * 86400) };
-}
-
-export async function refreshLongLivedToken(
-  longLivedToken: string
-): Promise<LongLivedTokenResult> {
-  const data = await igRequest<{ access_token: string; expires_in: number | string }>(
-    `${GRAPH_BASE}/refresh_access_token?${form({
-      grant_type: "ig_refresh_token",
-      access_token: longLivedToken,
-    }).toString()}`
-  );
-  if (!data.access_token) {
-    throw new InstagramError("Token refresh returned no access_token", undefined, data);
-  }
-  return { accessToken: data.access_token, expiresIn: Number(data.expires_in ?? 60 * 86400) };
-}
-
-export interface IgAccountInfo {
-  igUserId: string;
-  username: string;
-  /** BUSINESS | CREATOR | MEDIA_CREATOR | ENTERPRISE | … */
-  accountType?: string;
-}
-
-export async function getAccountInfo(accessToken: string): Promise<IgAccountInfo> {
-  const data = await igRequest<{
-    user_id?: string | number;
-    id?: string | number;
-    username: string;
-    account_type?: string;
-  }>(
-    `${GRAPH_BASE}/${API_VERSION}/me?${form({
-      fields: "user_id,username,account_type",
-      access_token: accessToken,
-    }).toString()}`
-  );
-  if (!data.username) {
-    throw new InstagramError("GET /me returned no username", undefined, data);
-  }
-  return {
-    igUserId: String(data.user_id ?? data.id),
-    username: data.username,
-    accountType: data.account_type,
-  };
 }
 
 /**
- * Positive check on the profile's account_type (BUSINESS / CREATOR /
- * MEDIA_CREATOR / ENTERPRISE are professional). Personal accounts slip past
- * the token exchange error sniffing in some flows, so the profile check is
- * the authoritative gate before anything is stored.
+ * Exchange the dialog code for a Business Integration System User access
+ * token (SUAT). Uses the META app ID + secret (never an "Instagram app"
+ * credential) — graph.facebook.com/oauth/access_token. redirect_uri is
+ * included to match the dialog request, as the Facebook Login exchange
+ * requires.
  */
-export function isProfessionalAccount(accountType?: string): boolean {
-  if (!accountType) return false;
-  return ["BUSINESS", "CREATOR", "MEDIA_CREATOR", "ENTERPRISE"].includes(
-    accountType.toUpperCase()
+export async function exchangeCodeForToken(
+  code: string,
+  redirectUri: string
+): Promise<UnifiedTokenResult> {
+  const { igAppId, igAppSecret } = credentials();
+  const data = await igRequest<{ access_token: string; token_type?: string }>(
+    `${GRAPH_BASE}/${API_VERSION}/oauth/access_token?${form({
+      client_id: igAppId,
+      client_secret: igAppSecret,
+      redirect_uri: redirectUri,
+      code,
+    }).toString()}`
   );
+  if (!data.access_token) {
+    throw new InstagramError("Token exchange returned no access_token", undefined, data);
+  }
+  return { accessToken: data.access_token };
+}
+
+export interface ClientBusiness {
+  clientBusinessId: string;
+}
+
+/**
+ * The client's business portfolio ID, stored with every token — required by
+ * the Business Integration System User Access Token Management API.
+ * (With a SUAT, GET /me returns the business integration system user.)
+ */
+export async function getClientBusinessId(accessToken: string): Promise<ClientBusiness> {
+  const data = await igRequest<{ client_business_id?: string | number; id?: string | number }>(
+    `${GRAPH_BASE}/${API_VERSION}/me?${form({
+      fields: "client_business_id",
+      access_token: accessToken,
+    }).toString()}`
+  );
+  if (!data.client_business_id) {
+    throw new InstagramError("GET /me returned no client_business_id", undefined, data);
+  }
+  return { clientBusinessId: String(data.client_business_id) };
+}
+
+export interface IgAssignedAccount {
+  igUserId: string;
+  username: string | null;
+}
+
+/**
+ * The Instagram professional accounts the client shared with the app during
+ * login. One SUAT can cover several accounts; each becomes its own row.
+ */
+export async function getAssignedInstagramAccounts(
+  accessToken: string
+): Promise<IgAssignedAccount[]> {
+  const data = await igRequest<{
+    data?: { id?: string | number; username?: string }[];
+  }>(
+    `${GRAPH_BASE}/${API_VERSION}/me/assigned_instagram_accounts?${form({
+      fields: "id,username",
+      access_token: accessToken,
+    }).toString()}`
+  );
+  return (data.data ?? [])
+    .filter((a) => a.id !== undefined)
+    .map((a) => ({ igUserId: String(a.id), username: a.username ?? null }));
+}
+
+/**
+ * Token management API (Facebook Login for Business): fetch the client's
+ * existing tokens for this app. Used by the daily maintenance job both as a
+ * validity probe and, when the configuration opted into 60-day expiry, to
+ * obtain the renewed token. access_token here is the APP access token with
+ * appsecret_proof; a client business ID scopes the call.
+ */
+export async function fetchClientSystemUserTokens(
+  clientBusinessId: string
+): Promise<string[]> {
+  const appToken = appAccessToken();
+  const data = await igRequest<{ access_token?: string; data?: { access_token: string }[] }>(
+    `${GRAPH_BASE}/${API_VERSION}/${encodeURIComponent(clientBusinessId)}/system_user_access_tokens?${form({
+      fetch_only: "true",
+      access_token: appToken,
+      appsecret_proof: appsecretProof(appToken),
+    }).toString()}`
+  );
+  if (data.access_token) return [data.access_token];
+  if (Array.isArray(data.data)) return data.data.map((t) => t.access_token);
+  return [];
 }
 
 /**
@@ -482,14 +494,18 @@ export async function publishPost(
   return publishContainer(igUserId, accessToken, parentId);
 }
 
-/** Detects the "account is not professional" failure so the UI can onboard. */
+/**
+ * Detects the "not a professional account" failure. With Unified Login only
+ * professional accounts can be shared in the dialog, so this is a backstop
+ * for edge-case API errors; the normal signal is an empty assigned-accounts
+ * list (handled in the callback as ig_error=no_accounts).
+ */
 export function isNotProfessionalError(e: unknown): boolean {
   const msg = e instanceof Error ? e.message.toLowerCase() : "";
   return (
     msg.includes("professional") ||
     msg.includes("business account") ||
-    msg.includes("creator account") ||
-    msg.includes("instagram api with instagram login")
+    msg.includes("creator account")
   );
 }
 

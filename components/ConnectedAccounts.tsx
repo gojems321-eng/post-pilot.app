@@ -10,7 +10,7 @@ interface IgAccountView {
   profilePic: string | null;
   isProfessional: boolean;
   status: "CONNECTED" | "DISCONNECTED" | string;
-  tokenExpiresAt: string;
+  tokenExpiresAt: string | null;
   connectedAt: string;
   needsReconnect: boolean;
 }
@@ -172,7 +172,9 @@ export function ConnectedAccounts() {
                   <span className="handle">@{a.username ?? a.igUserId}</span>
                   <span className="meta">
                     {a.status === "CONNECTED"
-                      ? `Token expires in ${daysLeft(a.tokenExpiresAt)} day${daysLeft(a.tokenExpiresAt) === 1 ? "" : "s"}`
+                      ? a.tokenExpiresAt
+                        ? `Token expires in ${daysLeft(a.tokenExpiresAt)} day${daysLeft(a.tokenExpiresAt) === 1 ? "" : "s"}`
+                        : "Token does not expire"
                       : "Token revoked or expired"}{" · "}
                     connected {new Date(a.connectedAt).toLocaleDateString()}
                   </span>

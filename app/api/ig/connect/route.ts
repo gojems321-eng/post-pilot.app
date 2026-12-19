@@ -5,8 +5,10 @@ import { requireUser } from "@/lib/session";
 
 /**
  * GET /api/ig/connect (?intent=reconnect for re-auth of a broken account)
- * Starts the "Instagram API with Instagram Login" OAuth flow: 302s the user
- * to instagram.com/oauth/authorize with a CSRF state cookie.
+ * Starts the "Instagram API with Unified Login" flow (Facebook Login for
+ * Business): 302s the user to facebook.com/dialog/oauth with the META app
+ * ID, the configuration ID (config_id) and a CSRF state cookie. The client
+ * can log in with Instagram or Facebook credentials.
  */
 export async function GET(req: Request) {
   const user = await requireUser();
@@ -14,10 +16,15 @@ export async function GET(req: Request) {
     return NextResponse.json({ ok: false, error: "Not authenticated" }, { status: 401 });
   }
 
-  const igAppId = process.env.IG_APP_ID;
-  if (!igAppId) {
+  const metaAppId = process.env.META_APP_ID;
+  const igConfigId = process.env.IG_CONFIG_ID;
+  const missing = [
+    !metaAppId ? "META_APP_ID" : null,
+    !igConfigId ? "IG_CONFIG_ID" : null,
+  ].filter(Boolean);
+  if (missing.length > 0) {
     return NextResponse.json(
-      { ok: false, error: "IG_APP_ID is not configured on the server" },
+      { ok: false, error: `Not configured on the server: ${missing.join(", ")}` },
       { status: 500 }
     );
   }
@@ -46,19 +53,21 @@ export async function GET(req: Request) {
     path: "/",
   });
 
-  const authorizeUrl = new URL("https://www.instagram.com/oauth/authorize");
-  authorizeUrl.searchParams.set("client_id", igAppId);
+  // Facebook Login for Business dialog (Unified Login). Permissions and
+  // assets come from the configuration identified by config_id — the URL
+  // carries no scope parameter. `prompt=login` keeps both login options
+  // visible instead of silently reusing the browser session.
+  const authorizeUrl = new URL("https://www.facebook.com/dialog/oauth");
+  authorizeUrl.searchParams.set("client_id", metaAppId as string);
+  authorizeUrl.searchParams.set("config_id", igConfigId as string);
   authorizeUrl.searchParams.set("redirect_uri", redirectUri);
   authorizeUrl.searchParams.set("response_type", "code");
-  // This round is connection-only: request the MINIMAL scope. Publishing
-  // features are hidden; instagram_business_content_publish can be added
-  // later together with a new App Review submission.
-  authorizeUrl.searchParams.set("scope", "instagram_business_basic");
   authorizeUrl.searchParams.set("state", state);
-  // Re-connecting a specific account: force Instagram to re-prompt for
-  // credentials instead of silently reusing the browser session.
+  authorizeUrl.searchParams.set("prompt", "login");
+  // Re-connecting a specific account: re-request previously declined
+  // permissions instead of a silent no-op.
   if (new URL(req.url).searchParams.get("intent") === "reconnect") {
-    authorizeUrl.searchParams.set("force_reauth", "true");
+    authorizeUrl.searchParams.set("auth_type", "rerequest");
   }
 
   return NextResponse.redirect(authorizeUrl.toString());
